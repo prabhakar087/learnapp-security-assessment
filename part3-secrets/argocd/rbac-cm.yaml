@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-rbac-cm
+  namespace: argocd
+data:
+  policy.default: role:readonly
+  policy.csv: |
+    g, orders-viewers, proj:orders:viewer
+    g, orders-developers, proj:orders:staging-deployer
+    g, orders-production-approvers, proj:orders:production-operator
+  scopes: '[groups]'

@@ -1,0 +1,63 @@
+name: orders-api delivery
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  validate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate manifests and scan for secrets
+        run: |
+          ./scripts/check.sh
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment: production
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::111122223333:role/gha-orders-api-image-publisher
+          aws-region: eu-west-1
+      - uses: aws-actions/amazon-ecr-login@v2
+      - name: Build, scan and push immutable image
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -t 111122223333.dkr.ecr.eu-west-1.amazonaws.com/orders-api:${IMAGE_TAG} .
+      - uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: 111122223333.dkr.ecr.eu-west-1.amazonaws.com/orders-api:${{ github.sha }}
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+      - name: Push scanned image
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: docker push 111122223333.dkr.ecr.eu-west-1.amazonaws.com/orders-api:${IMAGE_TAG}
+      - name: Update GitOps image tag
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          sed -i -E "s|(image: 111122223333.dkr.ecr.eu-west-1.amazonaws.com/orders-api:).*|\1${IMAGE_TAG}|" apps/orders-api-staging/deployment.yaml
+      - uses: peter-evans/create-pull-request@v6
+        with:
+          branch: automation/orders-api-${{ github.sha }}
+          title: "chore(orders-api): update staging image ${{ github.sha }}"
+          commit-message: "chore(orders-api): update immutable image tag"
+          body: "Automated staging image update. After staging verification, a production approver opens a separate promotion PR to apps/orders-api."
+      # This job deliberately has no kubectl/cluster-admin credentials.

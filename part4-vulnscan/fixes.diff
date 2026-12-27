@@ -1,0 +1,69 @@
+diff --git a/app.py b/app.py
+index c2945ee..b0ccc7e 100644
+--- a/app.py
++++ b/app.py
+@@ -76,15 +76,18 @@ def list_quotes():
+ @app.get("/api/quotes/search")
+ def search_quotes():
+     author = request.args.get("author", "")
+-    query = "SELECT id, author, text FROM quotes WHERE author LIKE '%%%s%%'" % author
+-    rows = get_db().execute(query).fetchall()
++    query = "SELECT id, author, text FROM quotes WHERE author LIKE ?"
++    rows = get_db().execute(query, (f"%{author}%",)).fetchall()
+     return jsonify([dict(r) for r in rows])
+ 
+ 
+ @app.post("/api/quotes/import")
+ def import_quotes():
+     """Bulk import from a YAML document: a list of {author, text}."""
+-    items = yaml.load(request.get_data(), Loader=yaml.FullLoader)
++    try:
++        items = yaml.safe_load(request.get_data())
++    except yaml.YAMLError:
++        return jsonify(error="invalid YAML document"), 400
+     if not isinstance(items, list):
+         return jsonify(error="expected a YAML list"), 400
+     db = get_db()
+diff --git a/requirements-dev.txt b/requirements-dev.txt
+index 47dd4fb..74d0548 100644
+--- a/requirements-dev.txt
++++ b/requirements-dev.txt
+@@ -1,3 +1,3 @@
+ -r requirements.txt
+ pytest==7.4.0
+-requests==2.19.1
++requests==2.32.4
+diff --git a/requirements.txt b/requirements.txt
+index 0244653..4a0465a 100644
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -1,5 +1,5 @@
+-Flask==3.0.3
+-Werkzeug==3.0.6
++Flask==3.1.1
++Werkzeug==3.1.3
+ gunicorn==23.0.0
+-PyYAML==5.3.1
+-paramiko==2.4.0
++PyYAML==6.0.2
++paramiko==3.5.1
+diff --git a/tests/test_app.py b/tests/test_app.py
+index b3be374..717209b 100644
+--- a/tests/test_app.py
++++ b/tests/test_app.py
+@@ -32,3 +32,15 @@ def test_export_config_shape():
+     # fixture mimics the export job credentials file; values are fake and unused
+     creds = json.loads((FIXTURES / "fake_credentials.json").read_text())
+     assert set(creds) == {"aws_access_key_id", "aws_secret_access_key"}
++
++
++def test_search_treats_sql_as_data(client):
++    # A SQL payload must not broaden the result set or expose all records.
++    rows = client.get("/api/quotes/search?author=%27%20OR%20%271%27%3D%271--").get_json()
++    assert rows == []
++
++
++def test_import_rejects_python_object_tags(client):
++    payload = b"!!python/object/apply:os.system ['echo unsafe']"
++    response = client.post("/api/quotes/import", data=payload, content_type="application/yaml")
++    assert response.status_code == 400

@@ -1,0 +1,53 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: orders
+  namespace: argocd
+spec:
+  description: Orders team applications; production destinations are explicitly scoped.
+  sourceRepos:
+    - https://github.com/learnapp/platform-gitops.git
+  destinations:
+    - namespace: orders-staging
+      server: https://kubernetes.default.svc
+    - namespace: orders
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: ServiceAccount
+    - group: apps
+      kind: Deployment
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+    - group: networking.k8s.io
+      kind: Ingress
+    - group: policy
+      kind: PodDisruptionBudget
+    - group: external-secrets.io
+      kind: ExternalSecret
+    - group: external-secrets.io
+      kind: SecretStore
+  roles:
+    - name: viewer
+      description: Read-only access to orders applications
+      groups: [orders-viewers]
+      policies:
+        - p, proj:orders:viewer, applications, get, orders/*, allow
+    - name: staging-deployer
+      description: Sync staging only
+      groups: [orders-developers]
+      policies:
+        - p, proj:orders:staging-deployer, applications, get, orders/*, allow
+        - p, proj:orders:staging-deployer, applications, sync, orders/orders-api-staging, allow
+    - name: production-operator
+      description: Approved production sync and rollback
+      groups: [orders-production-approvers]
+      policies:
+        - p, proj:orders:production-operator, applications, get, orders/*, allow
+        - p, proj:orders:production-operator, applications, sync, orders/orders-api, allow
+        - p, proj:orders:production-operator, applications, action/*/rollback, orders/orders-api, allow
